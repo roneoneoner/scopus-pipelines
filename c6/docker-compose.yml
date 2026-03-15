@@ -1,0 +1,87 @@
+# =============================================================================
+# docker-compose.yml — c6 Abstract Info Pipeline
+# 三個專案可同時運行：c3(8081) / c4(8080) / c6(8082)
+# =============================================================================
+
+version: '3.8'
+
+x-airflow-common: &airflow-common
+  image: apache/airflow:2.9.1-python3.11
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow_abstract:airflow_abstract@postgres_abstract/airflow_abstract
+    AIRFLOW__CORE__FERNET_KEY: ''
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'false'
+    AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    AIRFLOW__CORE__MAX_ACTIVE_RUNS_PER_DAG: 1
+    AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL: 30
+    AIRFLOW__WEBSERVER__DEFAULT_UI_TIMEZONE: Asia/Taipei
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: Asia/Taipei
+    SCOPUS_ABSTRACT_PROJECT_ROOT: /opt/airflow/project_abstract
+    _PIP_ADDITIONAL_REQUIREMENTS: "pandas requests pendulum openpyxl"
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./scripts:/opt/airflow/project_abstract/scripts
+    - ./config:/opt/airflow/project_abstract/config
+    - ./data:/opt/airflow/project_abstract/data
+    - ./input:/opt/airflow/project_abstract/input
+    - ./logs:/opt/airflow/logs
+    - ./plugins:/opt/airflow/plugins
+  user: "${AIRFLOW_UID:-50000}:0"
+  depends_on:
+    postgres_abstract:
+      condition: service_healthy
+
+services:
+
+  postgres_abstract:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: airflow_abstract
+      POSTGRES_PASSWORD: airflow_abstract
+      POSTGRES_DB: airflow_abstract
+    volumes:
+      - postgres_abstract_volume:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow_abstract"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+    restart: always
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "8082:8080"   # c4=8080, c3=8081, c6=8082
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    restart: always
+
+  airflow-init:
+    <<: *airflow-common
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        airflow db init
+        airflow users create \
+          --username admin \
+          --firstname Admin \
+          --lastname User \
+          --role Admin \
+          --email admin@example.com \
+          --password admin
+    restart: on-failure
+
+volumes:
+  postgres_abstract_volume:

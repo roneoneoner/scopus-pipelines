@@ -1,0 +1,17 @@
+# 資料與下載快取
+**/data/
+**/logs/
+
+# 敏感設定
+**/config/api_key.csv
+.env
+
+# Airflow 執行產物
+**/airflow.db
+**/__pycache__/
+**/*.pyc
+*.pyc
+
+# OS 雜檔
+.DS_Store
+Thumbs.db

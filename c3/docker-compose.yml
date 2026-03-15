@@ -1,0 +1,87 @@
+# =============================================================================
+# docker-compose.yml — c3 Author Info Pipeline
+# 與 c4 (scopus_airflow) 可同時運行，使用不同 port 與 DB
+# =============================================================================
+
+version: '3.8'
+
+x-airflow-common: &airflow-common
+  image: apache/airflow:2.9.1-python3.11
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow_author:airflow_author@postgres_author/airflow_author
+    AIRFLOW__CORE__FERNET_KEY: ''
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'false'
+    AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    AIRFLOW__CORE__MAX_ACTIVE_RUNS_PER_DAG: 1
+    AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL: 30
+    AIRFLOW__WEBSERVER__DEFAULT_UI_TIMEZONE: Asia/Taipei
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: Asia/Taipei
+    SCOPUS_AUTHOR_PROJECT_ROOT: /opt/airflow/project_author
+    _PIP_ADDITIONAL_REQUIREMENTS: "pandas requests pendulum openpyxl rich tqdm emoji multiprocessing"
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./scripts:/opt/airflow/project_author/scripts
+    - ./config:/opt/airflow/project_author/config
+    - ./data:/opt/airflow/project_author/data
+    - ./input:/opt/airflow/project_author/input
+    - ./logs:/opt/airflow/logs
+    - ./plugins:/opt/airflow/plugins
+  user: "${AIRFLOW_UID:-50000}:0"
+  depends_on:
+    postgres_author:
+      condition: service_healthy
+
+services:
+
+  postgres_author:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: airflow_author
+      POSTGRES_PASSWORD: airflow_author
+      POSTGRES_DB: airflow_author
+    volumes:
+      - postgres_author_volume:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow_author"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+    restart: always
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "8081:8080"   # 使用 8081，避免與 c4 的 8080 衝突
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    restart: always
+
+  airflow-init:
+    <<: *airflow-common
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        airflow db init
+        airflow users create \
+          --username admin \
+          --firstname Admin \
+          --lastname User \
+          --role Admin \
+          --email admin@example.com \
+          --password admin
+    restart: on-failure
+
+volumes:
+  postgres_author_volume:
